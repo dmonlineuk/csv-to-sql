@@ -142,6 +142,16 @@ public sealed class CsvImporter(ImportOptions options, ImportLog? log = null)
                     sniffer.FileEncoding = new UTF8Encoding(false);
                 }
 
+                if (options.SeparatorSpecified)
+                {
+                    sniffer.FixedSeparator = options.Separator;
+                }
+
+                if (options.DelimiterSpecified)
+                {
+                    sniffer.FixedDelimiter = options.ForceNoDelimiter ? '\0' : options.Delimiter;
+                }
+
                 if (options.SniffForceCsv)
                 {
                     sniffer.Separator = ',';

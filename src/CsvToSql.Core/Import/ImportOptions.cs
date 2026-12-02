@@ -22,6 +22,12 @@ public sealed class ImportOptions
     /// <summary>Quote character; <c>'\0'</c> means values are not quoted.</summary>
     public char Delimiter { get; set; } = '"';
 
+    /// <summary>The separator was given explicitly, so sniffing keeps it.</summary>
+    public bool SeparatorSpecified { get; set; }
+
+    /// <summary>The quote character (or none) was given explicitly, so sniffing keeps it.</summary>
+    public bool DelimiterSpecified { get; set; }
+
     public char? Escape { get; set; }
 
     public bool HasHeaders { get; set; } = true;

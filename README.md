@@ -65,6 +65,10 @@ tool. On Linux exit codes are 0–255, so it is ignored (with a warning) and the
 
 * `--fmt.sniff` detects encoding (BOM, UTF-8, else Windows-1252), separator, quote character and column types
   (bool, date, byte/short/int/long, decimal, else text). `--fmt.sniff.yesNoAsString` stops Yes/No/Y/N becoming bool.
+  The quote character is `"` unless only single-quoted values are seen. An explicit `--fmt.separator` or
+  `--fmt.delimiter*` option is kept; `--fmt.sniff.forceCsv` sets `,` and `"`. A quote only starts a quoted value at the
+  start of a value. Empty values after the last non-empty one (e.g. a trailing comma) don't count towards the row
+  width. A row wider than the header fails with its line number, without its values.
   As in the legacy tool, `HH:mm:ss` times are profiled as text.
 * `--processing.weaklyTyped` creates every column as `varchar(textLength)` (`nvarchar` with
   `--dest.sql.format.unicode`; `-1` means `max`). Otherwise the sniffed SQL types are used.

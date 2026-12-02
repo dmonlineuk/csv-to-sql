@@ -88,6 +88,77 @@ public class ProfilerTests
         }
     }
 
+    [Theory]
+    [InlineData("id,name,note\n1,Bob,plain\n2,Ann,\"Smith, John\"\n")] // quoted values only in the last column
+    [InlineData("id,name,note\n1,Bob,x\n2,\"Smith, John\" ,y\n")] // space after the closing quote
+    [InlineData("id,name,note\n1,Bob,x\n2, \"Smith, John\",y\n")] // space before the opening quote
+    [InlineData("id,name,note\n1,'N/A',x\n2,\"Smith, John\",y\n3,'N/A','z'\n")] // apostrophes look like single quotes
+    [InlineData("id,name,note\n1,\"He said ,'yes', then\",x\n")] // single quotes inside a quoted value
+    public void DetectsDoubleQuotes(string content)
+    {
+        var path = TestFiles.WriteTemp(content);
+        try
+        {
+            var s = new CsvSniffer();
+            s.Sniff(path, 1, int.MaxValue, false);
+            Assert.Equal('"', s.Delimiter);
+            Assert.Equal(3, s.Results.Count);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void KeepsAGivenSeparatorAndQuote()
+    {
+        var path = TestFiles.WriteTemp("a;b\n'x;y';2\n");
+        try
+        {
+            var s = new CsvSniffer { FixedSeparator = ',', FixedDelimiter = '"' };
+            s.Sniff(path, 1, int.MaxValue, false);
+            Assert.Equal(',', s.Separator);
+            Assert.Equal('"', s.Delimiter);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void IgnoresTrailingEmptyValues()
+    {
+        var path = TestFiles.WriteTemp("a,b,c\n1,2,3,\n4,5,6,,\n");
+        try
+        {
+            var s = new CsvSniffer();
+            s.Sniff(path, 1, int.MaxValue, false);
+            Assert.Equal(3, s.Results.Count);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void ExtraValuesErrorGivesTheLineButNoData()
+    {
+        var path = TestFiles.WriteTemp("a,b\n1,2\n\"multi\nline\",secret,3\n");
+        try
+        {
+            var ex = Assert.Throws<InvalidDataException>(() => new CsvSniffer().Sniff(path, 1, int.MaxValue, false));
+            Assert.Contains("line 3 has 3 values, the header has 2", ex.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("secret", ex.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [Fact]
     public void FailIfRaggedRejectsShortRows()
     {
