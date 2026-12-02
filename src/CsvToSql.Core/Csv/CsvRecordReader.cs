@@ -6,7 +6,8 @@ namespace CsvToSql.Core.Csv;
 /// Streaming CSV record parser. Mirrors the semantics of the KBCsv build used by the legacy tool:
 /// <list type="bullet">
 /// <item>unquoted leading/trailing spaces and tabs are trimmed, quoted content is preserved;</item>
-/// <item>a delimiter (quote) character may open a quoted section anywhere in a value;</item>
+/// <item>a delimiter (quote) character opens a quoted section only at the start of a value (after any spaces);
+/// elsewhere it is literal, as in RFC 4180, Excel and most CSV parsers;</item>
 /// <item>doubled delimiters inside a quoted section yield a literal delimiter;</item>
 /// <item>an optional escape character makes the next character literal (optionally only when it
 /// precedes the delimiter);</item>
@@ -25,6 +26,7 @@ public sealed class CsvRecordReader : IDisposable
     private int _bufferLength;
     private int? _delimitedStart;
     private int? _delimitedEnd;
+    private long _linesEnded;
 
     public CsvRecordReader(TextReader reader, char separator = ',', char? delimiter = '"', char? escape = null, bool onlyEscapeDelimiter = false)
     {
@@ -62,6 +64,9 @@ public sealed class CsvRecordReader : IDisposable
     /// <summary>Number of records returned so far.</summary>
     public long RecordNumber { get; private set; }
 
+    /// <summary>Physical line (1-based) on which the last record returned starts.</summary>
+    public long LineNumber { get; private set; }
+
     /// <summary>Reads the next record, or returns null at end of input.</summary>
     public string[]? ReadRecord()
     {
@@ -70,6 +75,7 @@ public sealed class CsvRecordReader : IDisposable
         var inQuotes = false;
         var escapeNext = false;
         var consumedAny = false;
+        LineNumber = _linesEnded + 1;
 
         while (true)
         {
@@ -90,6 +96,10 @@ public sealed class CsvRecordReader : IDisposable
 
             var c = _buffer[_bufferIndex++];
             consumedAny = true;
+            if (c == '\n' || (c == '\r' && Peek() != '\n'))
+            {
+                _linesEnded++;
+            }
 
             if (escapeNext)
             {
@@ -122,7 +132,7 @@ public sealed class CsvRecordReader : IDisposable
                     continue;
                 }
 
-                if (Delimiter.HasValue && c == Delimiter.Value)
+                if (Delimiter.HasValue && c == Delimiter.Value && IsBlankSoFar())
                 {
                     inQuotes = true;
                     continue;
@@ -133,6 +143,7 @@ public sealed class CsvRecordReader : IDisposable
                     if (Peek() == '\n')
                     {
                         _bufferIndex++;
+                        _linesEnded++;
                     }
 
                     return Complete();
@@ -200,6 +211,24 @@ public sealed class CsvRecordReader : IDisposable
             _delimitedStart ??= _value.Length - 1;
             _delimitedEnd = _value.Length;
         }
+    }
+
+    private bool IsBlankSoFar()
+    {
+        if (_delimitedStart is not null)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < _value.Length; i++)
+        {
+            if (!IsWhiteSpace(_value[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private void ResetValue()
