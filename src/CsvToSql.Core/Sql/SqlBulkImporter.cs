@@ -99,14 +99,21 @@ public sealed class SqlBulkImporter(SqlDestinationOptions options, ImportLog log
             bc.BatchSize = options.BatchSize;
         }
 
-        var existing = GetColumnNames(conn, objectName);
+        var existing = GetColumns(conn, objectName);
+        var maxLengths = new int[reader.FieldCount];
         for (var i = 0; i < reader.FieldCount; i++)
         {
             var source = reader.GetName(i);
-            var dest = existing.FirstOrDefault(c => string.Equals(c, source, StringComparison.Ordinal))
-                ?? existing.FirstOrDefault(c => string.Equals(c, source, StringComparison.OrdinalIgnoreCase))
+            var dest = existing.FirstOrDefault(c => string.Equals(c.Name, source, StringComparison.Ordinal))
+                ?? existing.FirstOrDefault(c => string.Equals(c.Name, source, StringComparison.OrdinalIgnoreCase))
                 ?? throw new SqlDestinationException($"Destination table {objectName} has no column '{source}'.");
-            bc.ColumnMappings.Add(i, dest);
+            bc.ColumnMappings.Add(i, dest.Name);
+            maxLengths[i] = dest.MaxLength;
+        }
+
+        if (reader is CsvDataReader csv)
+        {
+            csv.MaxLengths = maxLengths;
         }
 
         log.Info($"Bulk copy into {objectName} started");
@@ -116,17 +123,26 @@ public sealed class SqlBulkImporter(SqlDestinationOptions options, ImportLog log
         return bc.RowsCopied64;
     }
 
-    private static List<string> GetColumnNames(SqlConnection conn, string objectName)
+    /// <summary>Column names and, for (n)(var)char columns, their length in characters (-1 = max or not text).</summary>
+    private static List<TableColumn> GetColumns(SqlConnection conn, string objectName)
     {
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT name FROM sys.columns WHERE object_id = OBJECT_ID(@object) ORDER BY column_id";
+        cmd.CommandText = """
+            SELECT c.name,
+                   CASE WHEN c.max_length = -1 THEN -1
+                        WHEN t.name IN ('varchar', 'char') THEN c.max_length
+                        WHEN t.name IN ('nvarchar', 'nchar') THEN c.max_length / 2
+                        ELSE -1 END
+            FROM sys.columns c JOIN sys.types t ON t.user_type_id = c.user_type_id
+            WHERE c.object_id = OBJECT_ID(@object) ORDER BY c.column_id
+            """;
         cmd.CommandTimeout = 0;
         cmd.Parameters.Add(new SqlParameter("@object", SqlDbType.NVarChar, 520) { Value = objectName });
         using var r = cmd.ExecuteReader();
-        var names = new List<string>();
+        var names = new List<TableColumn>();
         while (r.Read())
         {
-            names.Add(r.GetString(0));
+            names.Add(new TableColumn(r.GetString(0), r.GetInt32(1)));
         }
 
         if (names.Count == 0)
@@ -150,4 +166,6 @@ public sealed class SqlBulkImporter(SqlDestinationOptions options, ImportLog log
         log.Debug(sql);
         cmd.ExecuteNonQuery();
     }
+
+    private sealed record TableColumn(string Name, int MaxLength);
 }

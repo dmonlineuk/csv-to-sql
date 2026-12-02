@@ -72,6 +72,8 @@ tool. On Linux exit codes are 0–255, so it is ignored (with a warning) and the
   As in the legacy tool, `HH:mm:ss` times are profiled as text.
 * `--processing.weaklyTyped` creates every column as `varchar(textLength)` (`nvarchar` with
   `--dest.sql.format.unicode`; `-1` means `max`). Otherwise the sniffed SQL types are used.
+* A text value longer than its destination column fails before it is sent, with its line and column but not the
+  value, and exit code 4. A value the server rejects (e.g. Azure SQL error 40197 wrapping 4815) is not retried.
 * Column names come from the header. By default they are "camel cased" as in the legacy tool (`Start Date (Episode)` →
   `StartDateEpisode`); `--fmt.headers.nocamelcase` keeps them as they are, with `[` and `]` removed.
 * `--processing.trim` trims values and turns empty strings and `N/A` into NULL. Control characters (U+0000–U+001F)

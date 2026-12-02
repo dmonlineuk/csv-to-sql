@@ -40,6 +40,8 @@ public static class ExitCodes
         {
             switch (e)
             {
+                case SqlException sql when SqlRetry.IsDataError(sql):
+                    return DataError;
                 case SqlException sql:
                     return ForSql(sql.Errors.Cast<SqlError>().Select(x => (x.Number, x.Class)), SqlRetry.IsCertificateError(sql));
                 case SqlDestinationException:
