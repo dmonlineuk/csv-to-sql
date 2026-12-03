@@ -32,11 +32,44 @@ public static class SqlRetry
         40143, 40197, 40501, 40540, 40613, 42108, 42109, 49918, 49919, 49920,
     ];
 
+    // Values the server rejects (too long, NULL, wrong type, key or constraint violations): retrying can't help.
+    private static readonly HashSet<int> DataErrorNumbers =
+    [
+        241, 242, 245, 515, 547, 2601, 2627, 2628, 4815, 4816, 4819, 8114, 8115, 8152,
+    ];
+
+    /// <summary>
+    /// True when the server rejected a value, including Azure SQL's "error processing your request" (40197) when it
+    /// wraps one, e.g. "Error code 4815" (a value longer than its column).
+    /// </summary>
+    public static bool IsDataError(IEnumerable<(int Number, string Message)> errors)
+    {
+        ArgumentNullException.ThrowIfNull(errors);
+        return errors.Any(e => DataErrorNumbers.Contains(e.Number) || (e.Number == 40197 && WrappedErrorCode(e.Message) is { } code && DataErrorNumbers.Contains(code)));
+    }
+
+    public static bool IsDataError(Exception ex) =>
+        ex is SqlException sql && IsDataError(sql.Errors.Cast<SqlError>().Select(e => (e.Number, e.Message)));
+
+    private static int? WrappedErrorCode(string message)
+    {
+        const string marker = "Error code ";
+        var i = message.LastIndexOf(marker, StringComparison.OrdinalIgnoreCase);
+        if (i < 0)
+        {
+            return null;
+        }
+
+        var digits = string.Concat(message.Skip(i + marker.Length).TakeWhile(char.IsAsciiDigit));
+        return int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var code) ? code : null;
+    }
+
     public static bool IsTransient(Exception ex)
     {
         ArgumentNullException.ThrowIfNull(ex);
         return ex switch
         {
+            SqlException sql when IsDataError(sql) => false,
             SqlException sql => IsTransient(sql.Errors.Cast<SqlError>().Select(e => (e.Number, e.Class)), IsCertificateError(sql)),
             TimeoutException => true,
             _ => false,

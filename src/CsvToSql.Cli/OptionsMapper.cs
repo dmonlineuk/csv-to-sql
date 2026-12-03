@@ -94,6 +94,9 @@ public static class OptionsMapper
             Separator = cl.CharValue("fmt.separator") ?? ',',
             Delimiter = delimiter,
             ForceNoDelimiter = cl.Switch("fmt.delimiter.none"),
+            SeparatorSpecified = cl.Has("fmt.separator"),
+            DelimiterSpecified = cl.Has("fmt.delimiter") || cl.Switch("fmt.delimiter.doublequote")
+                || cl.Switch("fmt.delimiter.singlequote") || cl.Switch("fmt.delimiter.none"),
             Escape = cl.CharValue("fmt.escape"),
             HasHeaders = !cl.Switch("fmt.headers.notincluded"),
             ManualHeaders = cl.List("fmt.headers"),

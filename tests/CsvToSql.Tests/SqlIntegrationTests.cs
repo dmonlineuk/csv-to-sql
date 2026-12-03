@@ -165,4 +165,25 @@ public class SqlIntegrationTests
             File.Delete(path);
         }
     }
+
+    [Fact]
+    public void ValueLongerThanItsColumnFailsWithLineAndColumnButNoData()
+    {
+        Assert.SkipWhen(string.IsNullOrEmpty(Server), "CSVTOSQL_TEST_SQL_SERVER not set");
+        var path = Path.Combine(Path.GetTempPath(), "csvtosql-" + Guid.NewGuid().ToString("N") + ".csv");
+        File.WriteAllText(path, "id,note\n1,short\n2,\"secret, much too long\"\n");
+        try
+        {
+            var d = Destination("toolong_" + Guid.NewGuid().ToString("N"));
+            d.TextLength = 10;
+            var o = new ImportOptions { SourceFile = path, ColumnsFromHeader = true, WeaklyTyped = true, Sql = d };
+            var ex = Assert.Throws<InvalidDataException>(() => new CsvImporter(o).Run());
+            Assert.Contains("Line 3, column 'Note': value is 21 characters, longer than the destination column (10)", ex.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("secret", ex.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
 }

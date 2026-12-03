@@ -65,9 +65,15 @@ tool. On Linux exit codes are 0–255, so it is ignored (with a warning) and the
 
 * `--fmt.sniff` detects encoding (BOM, UTF-8, else Windows-1252), separator, quote character and column types
   (bool, date, byte/short/int/long, decimal, else text). `--fmt.sniff.yesNoAsString` stops Yes/No/Y/N becoming bool.
+  The quote character is `"` unless only single-quoted values are seen. An explicit `--fmt.separator` or
+  `--fmt.delimiter*` option is kept; `--fmt.sniff.forceCsv` sets `,` and `"`. A quote only starts a quoted value at the
+  start of a value. Empty values after the last non-empty one (e.g. a trailing comma) don't count towards the row
+  width. A row wider than the header fails with its line number, without its values.
   As in the legacy tool, `HH:mm:ss` times are profiled as text.
 * `--processing.weaklyTyped` creates every column as `varchar(textLength)` (`nvarchar` with
   `--dest.sql.format.unicode`; `-1` means `max`). Otherwise the sniffed SQL types are used.
+* A text value longer than its destination column fails before it is sent, with its line and column but not the
+  value, and exit code 4. A value the server rejects (e.g. Azure SQL error 40197 wrapping 4815) is not retried.
 * Column names come from the header. By default they are "camel cased" as in the legacy tool (`Start Date (Episode)` →
   `StartDateEpisode`); `--fmt.headers.nocamelcase` keeps them as they are, with `[` and `]` removed.
 * `--processing.trim` trims values and turns empty strings and `N/A` into NULL. Control characters (U+0000–U+001F)

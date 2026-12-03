@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using CsvToSql.Core.Csv;
 using CsvToSql.Core.Io;
@@ -10,7 +11,7 @@ namespace CsvToSql.Core.Profiling;
 public sealed class CsvSniffer : ColumnProfiler
 {
     private static readonly char[] CandidateSeparators = [',', '\t', ';', ':', '|', '¬', '‡'];
-    private static readonly char[] CandidateQualifiers = ['\0', '"', '\''];
+    private static readonly char[] CandidateQualifiers = ['"', '\''];
 
     public char Separator { get; set; } = ',';
 
@@ -21,6 +22,12 @@ public sealed class CsvSniffer : ColumnProfiler
     public bool SeparatorAndDelimiterFixed { get; set; }
 
     public bool ForceNoDelimiter { get; set; }
+
+    /// <summary>Separator given by the user; kept instead of the sniffed one.</summary>
+    public char? FixedSeparator { get; set; }
+
+    /// <summary>Quote delimiter given by the user (<c>'\0'</c> = none); kept instead of the sniffed one.</summary>
+    public char? FixedDelimiter { get; set; }
 
     public char? CsvEscape { get; set; }
 
@@ -46,10 +53,13 @@ public sealed class CsvSniffer : ColumnProfiler
     {
         FileEncoding ??= EncodingDetector.Detect(filename, gzip);
         var delimRowsChecked = 0;
-        if (!SeparatorAndDelimiterFixed)
+        if (!SeparatorAndDelimiterFixed && !(FixedSeparator.HasValue && FixedDelimiter.HasValue))
         {
             delimRowsChecked = SniffSeparatorAndDelimiter(filename, sampleRate, maxRows, gzip);
         }
+
+        Separator = FixedSeparator ?? Separator;
+        Delimiter = FixedDelimiter ?? Delimiter;
 
         var dataRowsChecked = SniffDataTypes(filename, sampleRate, maxRows, gzip);
         return Math.Max(delimRowsChecked, dataRowsChecked);
@@ -59,7 +69,6 @@ public sealed class CsvSniffer : ColumnProfiler
     {
         sampleRate = Math.Max(1, sampleRate);
         var seps = CandidateSeparators.ToDictionary(c => c, _ => 0);
-        var qualifiers = CandidateQualifiers.ToDictionary(c => c, _ => 0);
 
         // Counts accumulate across lines, as in the legacy implementation.
         var lineSeps = CandidateSeparators.ToDictionary(c => c, _ => 0);
@@ -81,26 +90,29 @@ public sealed class CsvSniffer : ColumnProfiler
             if (rowNum % sampleRate == 0)
             {
                 rowsChecked++;
-                var pc = '\0';
+
+                // A quote counts when it opens a value (after a separator or the line start, spaces allowed) and closes
+                // it (before a separator or the line end, spaces allowed).
                 var qualified = false;
                 var qualChar = '\0';
-                foreach (var c in line)
+                var openedAt = -1;
+                var last = '\0';
+                var lastAt = -1;
+                for (var i = 0; i < line.Length; i++)
                 {
-                    var isQualifier = lineQuals.ContainsKey(c);
-                    var isSeparator = lineSeps.ContainsKey(c);
-                    if ((pc == '\0' || lineSeps.ContainsKey(pc)) && isQualifier)
+                    var c = line[i];
+                    if (!qualified && lineQuals.ContainsKey(c) && (last == '\0' || lineSeps.ContainsKey(last)))
                     {
                         qualified = true;
                         qualChar = c;
+                        openedAt = i;
                     }
-
-                    if (isSeparator)
+                    else if (lineSeps.ContainsKey(c))
                     {
-                        if (qualified && qualChar == pc)
+                        if (qualified && last == qualChar && lastAt > openedAt)
                         {
                             qualified = false;
                             lineQuals[qualChar]++;
-                            qualChar = '\0';
                         }
 
                         if (!qualified)
@@ -109,7 +121,16 @@ public sealed class CsvSniffer : ColumnProfiler
                         }
                     }
 
-                    pc = c;
+                    if (c is not ' ' and not '\t')
+                    {
+                        last = c;
+                        lastAt = i;
+                    }
+                }
+
+                if (qualified && last == qualChar && lastAt > openedAt)
+                {
+                    lineQuals[qualChar]++;
                 }
 
                 var max = lineSeps.Values.Max();
@@ -118,14 +139,6 @@ public sealed class CsvSniffer : ColumnProfiler
                     seps[kv.Key]++;
                 }
 
-                max = lineQuals.Values.Max();
-                if (max > 0)
-                {
-                    foreach (var kv in lineQuals.Where(kv => kv.Value == max))
-                    {
-                        qualifiers[kv.Key]++;
-                    }
-                }
             }
 
             rowNum++;
@@ -137,11 +150,9 @@ public sealed class CsvSniffer : ColumnProfiler
             Separator = seps.OrderBy(p => p.Key).First(p => p.Value == allMax).Key;
         }
 
-        allMax = qualifiers.Values.Max();
-        if (allMax > 0)
-        {
-            Delimiter = qualifiers.OrderBy(p => p.Key).First(p => p.Value == allMax).Key;
-        }
+        // Default to the standard double quote, as other CSV readers do, unless only single-quoted values are seen:
+        // apostrophes in text can look like single-quoted values, and quoted multi-line values aren't seen line by line.
+        Delimiter = lineQuals['\''] > 0 && lineQuals['"'] == 0 ? '\'' : '"';
 
         if (ForceNoDelimiter)
         {
@@ -207,20 +218,19 @@ public sealed class CsvSniffer : ColumnProfiler
 
                 if (rowCount % sampleRate == 0)
                 {
-                    if (FailIfRagged && record.Length != header.Length)
+                    var width = ValueCount(record);
+                    if (FailIfRagged && width != header.Length)
                     {
-                        throw new InvalidDataException(
-                            $"File appears to be ragged. header: {string.Join(',', header)}\nRow ({rowCount}): {string.Join(',', record.Take(5))}");
+                        throw new InvalidDataException(RowWidthError(reader, "File appears to be ragged: line", width, header.Length));
                     }
 
-                    if (record.Length > header.Length)
+                    if (width > header.Length)
                     {
-                        throw new InvalidDataException(
-                            $"Row has more values than the header ({record.Length} > {header.Length}). header: {string.Join(',', header)}\nRow ({rowCount}): {string.Join(',', record.Take(5))}");
+                        throw new InvalidDataException(RowWidthError(reader, "Row has more values than the header: line", width, header.Length));
                     }
 
                     Array.Clear(values!);
-                    Array.Copy(record, values!, record.Length);
+                    Array.Copy(record, values!, Math.Min(record.Length, values!.Length));
                     ProfileStep(values!);
                 }
 
@@ -243,6 +253,34 @@ public sealed class CsvSniffer : ColumnProfiler
 
         return ProfileEnd();
     }
+
+    /// <summary>Number of values, ignoring empty ones after the last non-empty value (e.g. a trailing separator).</summary>
+    private static int ValueCount(string[] record)
+    {
+        var n = record.Length;
+        while (n > 1 && record[n - 1].Length == 0)
+        {
+            n--;
+        }
+
+        return n;
+    }
+
+    // Row values are left out on purpose: files can hold personal data.
+    private string RowWidthError(CsvRecordReader reader, string problem, int width, int headerWidth)
+    {
+        var line = reader.LineNumber + Math.Max(0, HeaderRowsToSkipBefore);
+        return string.Create(CultureInfo.InvariantCulture, $"{problem} {line} has {width} values, the header has {headerWidth}. ")
+            + $"Separator {Printable(Separator)}, quote {Printable(Delimiter)}: check the quoting on that line, or set them with "
+            + "--fmt.separator and --fmt.delimiter (or --fmt.sniff.forceCsv for , and \").";
+    }
+
+    private static string Printable(char c) => c switch
+    {
+        '\0' => "none",
+        '\t' => "tab",
+        _ => c.ToString(),
+    };
 
     internal static string DeduplicatedName(IReadOnlyList<string> header, int index)
     {

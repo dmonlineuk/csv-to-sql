@@ -66,6 +66,12 @@ public sealed class CsvDataReader : DbDataReader, IRowContext
 
     public IReadOnlyDictionary<string, string> Variables { get; init; } = new Dictionary<string, string>();
 
+    /// <summary>
+    /// Destination column length in characters per ordinal (0 or less = no limit). A longer text value fails with its
+    /// line and column, instead of the server's "invalid column length from the bcp client".
+    /// </summary>
+    public IReadOnlyList<int>? MaxLengths { get; set; }
+
     public long RowsRead => _rowsReturned;
 
     public long LineNumber => _reader.RecordNumber;
@@ -148,11 +154,24 @@ public sealed class CsvDataReader : DbDataReader, IRowContext
 
         if (!_computed[ordinal])
         {
-            _values[ordinal] = ComputeValue(ordinal);
+            var value = ComputeValue(ordinal);
+            CheckLength(ordinal, value);
+            _values[ordinal] = value;
             _computed[ordinal] = true;
         }
 
         return _values[ordinal] ?? DBNull.Value;
+    }
+
+    // The value itself is left out of the message on purpose: files can hold personal data.
+    private void CheckLength(int ordinal, object? value)
+    {
+        if (value is string s && MaxLengths is { } limits && ordinal < limits.Count && limits[ordinal] > 0 && s.Length > limits[ordinal])
+        {
+            throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture,
+                $"Line {_reader.LineNumber}, column '{_names[ordinal]}': value is {s.Length} characters, longer than the destination column ({limits[ordinal]}). ")
+                + "Use a larger --dest.sql.format.textLength (-1 = max) with --dest.sql.table.drop, or widen the column.");
+        }
     }
 
     private object? ComputeValue(int ordinal)

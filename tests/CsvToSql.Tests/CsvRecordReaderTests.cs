@@ -41,6 +41,28 @@ public class CsvRecordReaderTests
     }
 
     [Fact]
+    public void QuoteInsideAnUnquotedValueIsLiteral()
+    {
+        var rows = ReadAll("1,12\" ruler,x\n2,\"a, b\",y\n");
+        Assert.Equal(2, rows.Count);
+        Assert.Equal(["1", "12\" ruler", "x"], rows[0]);
+        Assert.Equal(["2", "a, b", "y"], rows[1]);
+    }
+
+    [Fact]
+    public void ReportsTheLineEachRecordStartsOn()
+    {
+        using var r = new CsvRecordReader(new StringReader("h\r\n\"a\nb\"\r\nc\rd\n"));
+        var lines = new List<long>();
+        while (r.ReadRecord() is not null)
+        {
+            lines.Add(r.LineNumber);
+        }
+
+        Assert.Equal([1L, 2L, 4L, 5L], lines);
+    }
+
+    [Fact]
     public void BlankLineIsSingleEmptyValue()
     {
         var rows = ReadAll("a,b\r\n\r\nc,d\r\n");

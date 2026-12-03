@@ -28,6 +28,14 @@ public class SqlRetryTests
     public void ClassifiesSqlErrors(int number, byte severity, bool transient) =>
         Assert.Equal(transient, SqlRetry.IsTransient([(number, severity)]));
 
+    [Theory]
+    [InlineData(40197, "The service has encountered an error processing your request. Please try again. Error code 4815.", true)]
+    [InlineData(40197, "The service has encountered an error processing your request. Please try again. Error code 1205.", false)]
+    [InlineData(4815, "Received an invalid column length from the bcp client for colid 3.", true)]
+    [InlineData(40501, "The service is currently busy.", false)]
+    public void RecognisesRejectedValues(int number, string message, bool dataError) =>
+        Assert.Equal(dataError, SqlRetry.IsDataError([(number, message)]));
+
     [Fact]
     public void CertificateFailureIsNotTransient() =>
         Assert.False(SqlRetry.IsTransient([(0, 20)], certificateError: true));
